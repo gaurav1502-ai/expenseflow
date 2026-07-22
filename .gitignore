@@ -1,0 +1,14 @@
+# Secrets — holds ANTHROPIC_API_KEY
+.env
+
+# Virtual environment
+.venv/
+
+# SQLite PoC database
+expenseflow.db
+
+# Python bytecode
+__pycache__/
+
+# pytest cache
+.pytest_cache/
