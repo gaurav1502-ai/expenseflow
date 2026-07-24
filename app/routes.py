@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.insights import generate_insight
 from app.models import Expense, ExpenseStatus
+from app.sanitize import mask_pii
 from app.schemas import ExpenseCreate, ExpenseOut
 
 router = APIRouter()
@@ -24,6 +25,17 @@ router = APIRouter()
 def _utcnow() -> datetime:
     """Return the current time as a timezone-aware UTC datetime."""
     return datetime.now(timezone.utc)
+
+
+def _masked_out(expense: Expense) -> ExpenseOut:
+    """Serialise an expense for display with PII redacted from its description.
+
+    The stored row is left untouched; only the outgoing representation has its
+    free-text ``description`` passed through :func:`app.sanitize.mask_pii` so
+    emails, phone numbers, and card/account numbers are not exposed to clients.
+    """
+    out = ExpenseOut.model_validate(expense)
+    return out.model_copy(update={"description": mask_pii(out.description)})
 
 
 def _get_or_404(db: Session, expense_id: int) -> Expense:
@@ -73,20 +85,27 @@ def list_expenses(
     db: Session = Depends(get_db),
     status_filter: ExpenseStatus | None = Query(default=None, alias="status"),
     category: str | None = Query(default=None),
-) -> list[Expense]:
-    """List expenses, optionally filtered by ``status`` and/or ``category``."""
+) -> list[ExpenseOut]:
+    """List expenses, optionally filtered by ``status`` and/or ``category``.
+
+    Descriptions are returned with PII redacted; stored rows are unchanged.
+    """
     stmt = select(Expense)
     if status_filter is not None:
         stmt = stmt.where(Expense.status == status_filter.value)
     if category is not None:
         stmt = stmt.where(Expense.category == category)
-    return list(db.scalars(stmt).all())
+    return [_masked_out(expense) for expense in db.scalars(stmt).all()]
 
 
 @router.get("/expenses/{expense_id}", response_model=ExpenseOut)
-def get_expense(expense_id: int, db: Session = Depends(get_db)) -> Expense:
-    """Fetch a single expense by id, or ``404`` if it does not exist."""
-    return _get_or_404(db, expense_id)
+def get_expense(expense_id: int, db: Session = Depends(get_db)) -> ExpenseOut:
+    """Fetch a single expense by id, or ``404`` if it does not exist.
+
+    The returned description has PII (emails, phone numbers, card/account
+    numbers) redacted; the stored row is unchanged.
+    """
+    return _masked_out(_get_or_404(db, expense_id))
 
 
 @router.get("/reports/insights")
@@ -102,6 +121,14 @@ def report_insights(db: Session = Depends(get_db)) -> dict[str, dict]:
         for expense in expenses
     ]
     return {"insight": generate_insight(expense_dicts)}
+
+@router.get('/expenses/recent/{n}')
+def recent_expenses(n: int, db: Session = Depends(get_db)):
+    """Return the n most recent expenses. (Contains bugs on purpose.)"""
+    rows = db.query(Expense).order_by(Expense.created_at.desc()).limit(n).all()
+    latest = rows[0].description.upper() if rows else None
+    return { 'latest': latest, 'items': rows }
+
 
 
 def _decide(db: Session, expense_id: int, new_status: ExpenseStatus) -> Expense:
