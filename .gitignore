@@ -12,3 +12,8 @@ __pycache__/
 
 # pytest cache
 .pytest_cache/
+
+git-proj/.env
+git-proj/.venv/
+git-proj/__pycache__/
+git-proj/.pytest_cache/
